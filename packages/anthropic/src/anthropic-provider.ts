@@ -81,6 +81,18 @@ export interface AnthropicProvider extends ProviderV4 {
   skills(): SkillsV4;
 
   /**
+   * Starts authenticating before a request needs it. Under Workload Identity
+   * Federation, this exchanges the identity token now unless a usable access
+   * token is cached, so a request made after other setup work doesn't wait for
+   * the exchange. Requests made meanwhile share the same exchange.
+   *
+   * Resolves once the exchange settles and never rejects: if it fails, the next
+   * request tries again and reports the error. Does nothing when the provider
+   * authenticates with an API key or auth token.
+   */
+  prefetchCredentials(): Promise<void>;
+
+  /**
    * Anthropic-specific computer use tool.
    */
   tools: typeof anthropicTools;
@@ -309,6 +321,10 @@ export function createAnthropic(
     });
 
   provider.skills = createSkills;
+
+  provider.prefetchCredentials = async () => {
+    await federationTokenProvider?.getToken().catch(() => undefined);
+  };
 
   provider.tools = anthropicTools;
 

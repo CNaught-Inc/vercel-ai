@@ -700,6 +700,71 @@ describe('workload identity federation', () => {
       expect(callsTo(fetchMock, MESSAGES_URL)).toHaveLength(2);
     });
 
+    describe('prefetchCredentials', () => {
+      it('exchanges ahead of the first request, which reuses the token', async () => {
+        const fetchMock = createFetchMock();
+        const provider = createAnthropic({ federation, fetch: fetchMock });
+
+        await provider.prefetchCredentials();
+        expect(callsTo(fetchMock, TOKEN_URL)).toHaveLength(1);
+        expect(callsTo(fetchMock, MESSAGES_URL)).toHaveLength(0);
+
+        await provider('claude-3-haiku-20240307').doGenerate({
+          prompt: TEST_PROMPT,
+        });
+
+        expect(callsTo(fetchMock, TOKEN_URL)).toHaveLength(1);
+        const [messagesCall] = callsTo(fetchMock, MESSAGES_URL);
+        expect(headersOf(messagesCall!).get('authorization')).toBe(
+          'Bearer access-token',
+        );
+      });
+
+      it('shares its exchange with a request made while it runs', async () => {
+        const fetchMock = createFetchMock();
+        const provider = createAnthropic({ federation, fetch: fetchMock });
+
+        await Promise.all([
+          provider.prefetchCredentials(),
+          provider('claude-3-haiku-20240307').doGenerate({
+            prompt: TEST_PROMPT,
+          }),
+        ]);
+
+        expect(callsTo(fetchMock, TOKEN_URL)).toHaveLength(1);
+      });
+
+      it('resolves when the exchange fails, and the next request exchanges again', async () => {
+        let exchanges = 0;
+        const fetchMock = createFetchMock({
+          token: () =>
+            ++exchanges === 1
+              ? new Response(JSON.stringify({ error: 'server_error' }), {
+                  status: 500,
+                })
+              : tokenResponse(),
+        });
+        const provider = createAnthropic({ federation, fetch: fetchMock });
+
+        await expect(provider.prefetchCredentials()).resolves.toBeUndefined();
+
+        await provider('claude-3-haiku-20240307').doGenerate({
+          prompt: TEST_PROMPT,
+        });
+
+        expect(callsTo(fetchMock, TOKEN_URL)).toHaveLength(2);
+      });
+
+      it('does nothing with an API key', async () => {
+        const fetchMock = createFetchMock();
+        const provider = createAnthropic({ apiKey: 'key', fetch: fetchMock });
+
+        await provider.prefetchCredentials();
+
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+    });
+
     it('retries once with a fresh token when the API returns 401', async () => {
       let exchanges = 0;
       let apiCalls = 0;
